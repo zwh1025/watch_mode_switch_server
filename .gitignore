@@ -1,0 +1,17 @@
+# 编译产物（可执行文件）
+server
+client
+server1
+client1
+
+# 编译目录
+build/
+
+# 日志文件
+*.log
+
+# 编辑器临时文件
+*.swp
+*.swo
+*~
+.vscode/
