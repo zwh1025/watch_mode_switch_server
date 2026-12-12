@@ -486,7 +486,7 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
                           error.what());
         }
 
-        if (pending.has_value()) {
+        if (pending.has_value() && pending->reason == "manual") {
             session.policy().set_manual(pending->mode, now, config_.manual_mode_ttl_sec);
         }
         session.set_mode(session.policy().current_mode());
@@ -952,10 +952,21 @@ void EpollServer::close_session(int fd, const std::string& reason) {
     }
 
     if (storage_ != nullptr && it->second->handshaked()) {
-        try {
-            storage_->mark_online(it->second->device_id(), false, unix_now_sec());
-        } catch (const StorageError& error) {
-            logger_.warn("failed to mark device offline: " + std::string(error.what()));
+        const std::string device_id = it->second->device_id();
+        bool has_other_session = false;
+        for (const auto& entry : sessions_) {
+            if (entry.first != fd && entry.second->handshaked() &&
+                entry.second->device_id() == device_id) {
+                has_other_session = true;
+                break;
+            }
+        }
+        if (!has_other_session) {
+            try {
+                storage_->mark_online(device_id, false, unix_now_sec());
+            } catch (const StorageError& error) {
+                logger_.warn("failed to mark device offline: " + std::string(error.what()));
+            }
         }
     }
 

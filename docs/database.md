@@ -15,6 +15,7 @@ PRAGMA busy_timeout = 5000;
 - 外键保证 `reports`/`commands` 不会指向不存在的设备
 - 服务端是单线程事件循环，数据库连接只在该线程使用
 - CLI 线程不直接访问 SQLite，所有命令通过事件循环执行
+- 服务端启动时执行 `UPDATE devices SET online = 0`，避免上次崩溃留下陈旧在线状态
 
 ## 2. Schema 版本
 

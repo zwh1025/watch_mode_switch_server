@@ -15,6 +15,11 @@ target_include_directories(watch_core PUBLIC include)
 target_link_libraries(watch_core PUBLIC Threads::Threads SQLite::SQLite3)
 target_compile_options(watch_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+# GCC 9 still ships std::filesystem in the separate stdc++fs library.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 10.0)
+    target_link_libraries(watch_core PUBLIC stdc++fs)
+endif()
+
 add_executable(watch_server
     src/main.cpp
     src/net/session.cpp

@@ -123,7 +123,17 @@ ctest --test-dir build-asan --output-on-failure
 - `activity_high_exit > activity_high_enter`
 - `rssi_weak_exit < rssi_weak_enter`
 
-## 7. M2 已知限制
+## 7. 其他工程化措施
+
+- 每个 Session 独立 `PolicyEngine`，不会出现多设备模式互相污染
+- 单连接输出缓冲上限 64KB，慢客户端不会拖垮服务端
+- 同一设备重连期间不会误标记离线（检查其他活跃 Session）
+- 服务启动时把所有设备重置为 `online=0`，避免崩溃后在线状态陈旧
+- `manual_mode_ttl_sec=0` 表示手动模式不自动过期
+- CLI 输出与日志共用 console mutex，避免行交错
+- 所有编译目标启用 `-Wall -Wextra -Wpedantic -Werror`
+
+## 8. M2 已知限制
 
 - 还没有固件代码，M3 开始
 - 命令没有超时自动取消策略（当前保持 `sent`，重连重发）

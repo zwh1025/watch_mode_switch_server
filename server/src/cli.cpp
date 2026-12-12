@@ -184,8 +184,11 @@ void CliShell::run() {
         if (ready == 0) {
             continue;
         }
-        if ((descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-            break;
+        if ((descriptor.revents & POLLIN) == 0) {
+            if ((descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                break;
+            }
+            continue;
         }
 
         char data[1024];
@@ -242,7 +245,11 @@ void CliShell::handle_line(const std::string& line) {
     }
 
     if (!request->response.empty()) {
-        console_write(request->response + "\n");
+        std::string output = request->response;
+        if (output.back() != '\n') {
+            output.push_back('\n');
+        }
+        console_write(output);
     }
     if (request->type == CliCommandType::Quit) {
         running_.store(false);

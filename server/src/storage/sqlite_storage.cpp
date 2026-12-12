@@ -256,6 +256,7 @@ struct Storage::Impl {
     explicit Impl(const std::string& path) : db(open_database(path)) {
         try {
             migrate(db);
+            exec_sql(db, "UPDATE devices SET online = 0;", "reset online state");
         } catch (...) {
             sqlite3_close(db);
             db = nullptr;
