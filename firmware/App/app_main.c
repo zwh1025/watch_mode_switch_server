@@ -38,8 +38,11 @@ void app_main(void) {
     bsp_key_init();
     bsp_adc_init();
 
-    if (bsp_rtc_init() != 0) {
+    const int rtc_status = bsp_rtc_init();
+    if (rtc_status < 0) {
         app_log_printf(APP_LOG_WARN, "RTC init failed, time will be unavailable");
+    } else if (rtc_status > 0) {
+        app_log_printf(APP_LOG_WARN, "RTC LSE failed, using LSI fallback");
     }
 
     bsp_lcd_init();

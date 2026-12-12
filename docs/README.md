@@ -3,6 +3,7 @@
 | 文档 | 内容 |
 |---|---|
 | [architecture.md](architecture.md) | 总体架构、服务端事件循环、固件任务划分 |
+| [reproduction-guide.md](reproduction-guide.md) | 从零构建、运行、烧录、开发板观察和排错 |
 | [protocol.md](protocol.md) | V1 文本协议、CRC16、字段范围、错误码、命令回执 |
 | [hardware.md](hardware.md) | STM32F103ZET6 引脚表、外设说明、bring-up 顺序 |
 | [database.md](database.md) | SQLite schema、迁移、去重、命令状态 |

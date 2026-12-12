@@ -120,11 +120,16 @@ watch_tests + integration_cli 全通过
 
 ```text
 ARM GCC clean build 成功
-FLASH: 48736 B / 512 KB
+FLASH: 48788 B / 512 KB
 RAM:   28512 B / 64 KB
 无编译警告（-Werror）
 Keil uvprojx XML 校验通过，所有源文件路径存在
 ```
+
+**补充文档**
+
+- `docs/reproduction-guide.md`：从零环境、服务端/模拟器、Keil/GCC 构建、烧录、串口接线、开发板操作、排错、验收清单
+- `firmware/docs/bringup.md`：LCD/按键/RTC/看门狗等硬件细节
 
 **尚未完成（必须实物验证）**
 

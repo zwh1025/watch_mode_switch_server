@@ -12,7 +12,7 @@ typedef struct {
     uint8_t weekday; /* 1=Monday ... 7=Sunday */
 } bsp_datetime_t;
 
-/* Returns 0 on success, -1 if neither LSE nor LSI can drive the RTC. */
+/* Returns 0 for LSE, 1 for LSI fallback, -1 if neither works. */
 int bsp_rtc_init(void);
 uint32_t bsp_rtc_get_counter(void);
 void bsp_rtc_set_counter(uint32_t counter);

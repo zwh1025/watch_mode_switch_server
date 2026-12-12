@@ -104,6 +104,7 @@ bash scripts/build_firmware.sh
 
 - 串口应看到 5 个任务创建成功
 - 用调试器暂停某个任务，观察看门狗是否在约 5 秒后复位
+- 调试器可能冻结 IWDG，推荐按 `docs/reproduction-guide.md` 的 7.7 节做代码级卡死测试
 - 正常运行不应复位
 - 如果频繁复位：
   - 检查任务心跳是否按时更新

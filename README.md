@@ -49,6 +49,10 @@ V1 重点：
 
 ## 快速开始
 
+> 第一次接触项目，先看完整复现手册：**[`docs/reproduction-guide.md`](docs/reproduction-guide.md)**。
+>
+> 里面包含服务端构建、模拟器、Keil/GCC 固件构建、烧录、串口接线、开发板操作和排错。
+
 环境：Ubuntu / WSL Ubuntu，CMake ≥ 3.21，GCC ≥ 9，SQLite3 开发库。
 
 ```bash

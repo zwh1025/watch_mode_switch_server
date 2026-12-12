@@ -63,8 +63,10 @@ int bsp_rtc_init(void) {
 
     BKP_DeInit();
     int result = rtc_configure_lse();
+    int used_lsi = 0;
     if (result != 0) {
         result = rtc_configure_lsi();
+        used_lsi = 1;
     }
     if (result != 0) {
         return -1;
@@ -73,7 +75,7 @@ int bsp_rtc_init(void) {
     RTC_SetCounter((uint32_t)APP_RTC_DEFAULT_EPOCH);
     RTC_WaitForLastTask();
     BKP_WriteBackupRegister(RTC_BACKUP_REG, RTC_BACKUP_MAGIC);
-    return 0;
+    return used_lsi;
 }
 
 uint32_t bsp_rtc_get_counter(void) {

@@ -27,11 +27,11 @@ bash scripts/build_firmware.sh
 ```
 
 ```text
-FLASH: 48736 B / 512 KB  (9.30%)
+FLASH: 48788 B / 512 KB  (9.31%)
 RAM:   28512 B / 64 KB   (43.51%)
 
 text    data    bss     dec
-47008   1724    26784   75516
+47060   1724    26784   75568
 ```
 
 产物：
