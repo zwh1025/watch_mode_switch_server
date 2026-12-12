@@ -4,10 +4,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 PORT="${PORT:-18930}"
+rm -f "$BUILD_DIR/smoke.db" "$BUILD_DIR/smoke.db-wal" "$BUILD_DIR/smoke.db-shm"
+
 LOG_FILE="$BUILD_DIR/smoke-server.log"
 OUT_FILE="$BUILD_DIR/smoke-server.out"
 
-"$BUILD_DIR/server/watch_server" --port "$PORT" --log "$LOG_FILE" >"$OUT_FILE" 2>&1 &
+"$BUILD_DIR/server/watch_server" \
+    --config "$ROOT/server/config/server.ini" \
+    --port "$PORT" \
+    --log "$LOG_FILE" \
+    --db "$BUILD_DIR/smoke.db" >"$OUT_FILE" 2>&1 &
 server_pid=$!
 cleanup() {
     kill -INT "$server_pid" 2>/dev/null || true

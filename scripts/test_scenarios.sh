@@ -11,8 +11,14 @@ for scenario in low_battery high_activity weak_signal; do
     index=$((index + 1))
     log_file="$BUILD_DIR/scenario-$scenario.log"
     out_file="$BUILD_DIR/scenario-$scenario.out"
+    db_file="$BUILD_DIR/scenario-$scenario.db"
+    rm -f "$db_file" "$db_file-wal" "$db_file-shm"
 
-    "$BUILD_DIR/server/watch_server" --port "$port" --log "$log_file" >"$out_file" 2>&1 &
+    "$BUILD_DIR/server/watch_server" \
+        --config "$ROOT/server/config/server.ini" \
+        --port "$port" \
+        --log "$log_file" \
+        --db "$db_file" >"$out_file" 2>&1 &
     server_pid=$!
     sleep 0.4
 
@@ -34,8 +40,14 @@ done
 port=$((PORT_BASE + index))
 log_file="$BUILD_DIR/scenario-reconnect.log"
 out_file="$BUILD_DIR/scenario-reconnect.out"
+db_file="$BUILD_DIR/scenario-reconnect.db"
+rm -f "$db_file" "$db_file-wal" "$db_file-shm"
 
-"$BUILD_DIR/server/watch_server" --port "$port" --log "$log_file" >"$out_file" 2>&1 &
+"$BUILD_DIR/server/watch_server" \
+    --config "$ROOT/server/config/server.ini" \
+    --port "$port" \
+    --log "$log_file" \
+    --db "$db_file" >"$out_file" 2>&1 &
 server_pid=$!
 sleep 0.4
 

@@ -4,9 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 PORT="${PORT:-18940}"
+rm -f "$BUILD_DIR/multi.db" "$BUILD_DIR/multi.db-wal" "$BUILD_DIR/multi.db-shm"
 
-"$BUILD_DIR/server/watch_server" --port "$PORT" --log "$BUILD_DIR/multi-server.log" \
-    >"$BUILD_DIR/multi-server.out" 2>&1 &
+"$BUILD_DIR/server/watch_server" \
+    --config "$ROOT/server/config/server.ini" \
+    --port "$PORT" \
+    --log "$BUILD_DIR/multi-server.log" \
+    --db "$BUILD_DIR/multi.db" >"$BUILD_DIR/multi-server.out" 2>&1 &
 server_pid=$!
 cleanup() {
     kill -INT "$server_pid" 2>/dev/null || true

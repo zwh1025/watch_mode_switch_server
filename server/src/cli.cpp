@@ -140,7 +140,15 @@ std::shared_ptr<CliRequest> CliQueue::pop() {
 
 void CliQueue::drain() {
     std::uint64_t value = 0;
-    while (read(event_fd_, &value, sizeof(value)) > 0) {
+    while (true) {
+        const ssize_t n = read(event_fd_, &value, sizeof(value));
+        if (n > 0) {
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        break;
     }
 }
 
