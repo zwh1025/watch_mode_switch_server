@@ -53,10 +53,8 @@ V1 重点：
 sudo apt-get update
 sudo apt-get install -y libsqlite3-dev
 
-# 1. 构建并运行测试
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j
-ctest --test-dir build --output-on-failure
+# 1. 构建并运行测试（自动探测本地 SQLite 开发前缀）
+bash scripts/build_server.sh
 
 # 2. 启动服务端
 ./build/server/watch_server --config server/config/server.ini
@@ -64,6 +62,16 @@ ctest --test-dir build --output-on-failure
 # 3. 另一个终端启动模拟器
 ./build/tools/simulator/watch_sim --host 127.0.0.1 --port 8888 --count 1000 --interval-ms 10
 ```
+
+如果系统已经有 SQLite 开发库，也可以直接：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+如果没有 sudo 权限，可将 `libsqlite3-dev` 解包到 `~/.local/sqlite3-dev`，`scripts/build_server.sh` 会自动探测该前缀。
 
 也可以直接运行演示脚本（会自动构建）：
 
