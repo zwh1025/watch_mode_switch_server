@@ -6,6 +6,15 @@
 
 ---
 
+## GitHub 发布记录
+
+- 2026-12-12：本地 `main` 推送到 <https://github.com/zwh1025/watch_mode_switch_server>
+- 远端 `main`：`0938eb6`（M3 完成）
+- 旧 demo 历史保留为 tag `legacy-server-demo`（`3554a4d`）
+- 仓库名暂未改名；改名后 GitHub 会重定向旧链接
+
+---
+
 ## M0：仓库整理与方案冻结
 
 **日期**：2026-12-12
