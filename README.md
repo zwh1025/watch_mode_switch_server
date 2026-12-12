@@ -85,12 +85,7 @@ bash scripts/test_smoke.sh
 
 ```text
 .
-├─ docs/
-│  ├─ architecture.md
-│  ├─ protocol.md
-│  ├─ hardware.md
-│  ├─ roadmap.md
-│  └─ images/
+├─ docs/                     # 架构、协议、硬件、路线图
 ├─ firmware/                 # M3 开始填充
 ├─ server/
 │  ├─ include/watch/
@@ -101,6 +96,8 @@ bash scripts/test_smoke.sh
 ├─ scripts/
 └─ .github/workflows/
 ```
+
+文档索引见 [`docs/README.md`](docs/README.md)。
 
 ## 通信协议
 
