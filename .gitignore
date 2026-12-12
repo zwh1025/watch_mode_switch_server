@@ -23,7 +23,7 @@ data/
 
 # Local configuration / secrets
 server/config/server.local.ini
-firmware/App/app_config.h
+firmware/App/app_config.local.h
 firmware/App/wifi_config.h
 
 # Keil / MDK
@@ -31,6 +31,7 @@ firmware/MDK-ARM/Objects/
 firmware/MDK-ARM/Listings/
 firmware/MDK-ARM/DebugConfig/
 *.uvguix.*
+*.uvoptx
 *.uvopt.bak
 *.uvproj.bak
 *.hex

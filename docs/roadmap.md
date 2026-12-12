@@ -60,11 +60,14 @@
 
 ## M3 固件基础
 
-状态：待开始
+状态：🟡 代码与构建完成，实物 bring-up 待验证
 
-- Keil + StdPeriph + FreeRTOS
-- LED、USART1、按键、ADC、TFT、RTC
-- 任务骨架、看门狗
+- FreeRTOS + StdPeriph
+- USART1/LED/KEY/ADC/RTC/FSMC-TFT
+- GCC Makefile + Keil MDK 工程
+- 5 个任务、任务心跳、IWDG
+- ARM GCC 编译通过（FLASH ~48KB / RAM ~28KB）
+- 实物验证项见 `firmware/docs/bringup.md`
 
 验收：
 

@@ -2,9 +2,9 @@
 
 基于 **STM32F103ZET6 + FreeRTOS** 的健康监测手表终端，以及 **Linux C++ epoll/TCP + SQLite** 设备云服务端。
 
-> 当前进度：**M0 仓库整理 + M1 服务端核心 + M2 持久化/CLI/集成测试**。
+> 当前进度：**M0 仓库 + M1 服务端 + M2 持久化/CLI + M3 固件 bring-up**。
 >
-> 固件部分将在 M3 开始接入真实硬件。
+> M3 固件已通过 ARM GCC 编译，硬件实物验证清单见 `firmware/docs/bringup.md`。
 
 ## 项目目标
 
@@ -28,7 +28,7 @@ V1 重点：
 - 终端：FreeRTOS 多任务、DHT11、MPU6050、ADC 模拟心率、TFT 表盘、ESP8266 TCP
 - 工程化：严格配置校验、SQLite 迁移、命令 ID/ACK、设备模拟器、单元/集成测试、CI、完整文档
 
-## 当前已实现（M2）
+## 当前已实现（M3）
 
 - C++17 + CMake 工程，`-Wall -Wextra -Wpedantic -Werror`
 - 文本行协议编解码 + CRC16-CCITT
@@ -44,6 +44,8 @@ V1 重点：
 - 设备模拟器，可发送 1000 条上报、断线重连、多设备
 - 单元测试 + 真实进程级 CLI/SQLite 集成测试
 - GitHub Actions：普通构建 + ASan/UBSan
+- 固件：FreeRTOS + USART/LED/KEY/ADC/RTC/FSMC-TFT/IWDG 骨架
+- 固件 GCC Makefile + Keil MDK 工程
 
 ## 快速开始
 
@@ -120,6 +122,32 @@ bash scripts/test_smoke.sh
 ctest --test-dir build --output-on-failure
 ```
 
+### 固件构建
+
+```bash
+# 需要 arm-none-eabi-gcc
+bash scripts/build_firmware.sh
+```
+
+产物：
+
+```text
+firmware/build/firmware.elf
+firmware/build/firmware.hex
+firmware/build/firmware.bin
+```
+
+当前 GCC 资源占用约：
+
+```text
+FLASH: 48 KB / 512 KB
+RAM:   28 KB / 64 KB
+```
+
+Keil 工程：`firmware/MDK-ARM/F103.uvprojx`。
+
+实物验证步骤：`firmware/docs/bringup.md`。
+
 ## 目录结构
 
 ```text
@@ -170,12 +198,20 @@ CMD|id=7|mode=CARE|interval=60|reason=manual|crc=8A11
 | M0 | 仓库整理、文档、工程骨架 | ✅ |
 | M1 | 服务端核心、协议、模拟器 | ✅ |
 | M2 | SQLite、策略、CLI、集成测试 | ✅ |
-| M3 | FreeRTOS + 外设 bring-up | 待开始 |
+| M3 | FreeRTOS + 外设 bring-up | 🟡 代码/构建完成，硬件待验证 |
 | M4 | DHT11 / MPU6050 / 表盘 | 待开始 |
 | M5 | ESP8266 + 端到端 | 待开始 |
 | M6 | 压测、文档、演示、发布 | 待开始 |
 
 详见 [`docs/roadmap.md`](docs/roadmap.md)。
+
+## 学习与面试资料
+
+- [`docs/learning-guide.md`](docs/learning-guide.md)：按里程碑学习路线、实验和检查点
+- [`docs/interview-guide.md`](docs/interview-guide.md)：简历 bullets、STAR、深挖问答
+- [`docs/progress-journal.md`](docs/progress-journal.md)：每完成一步补充的进度日志
+- [`docs/m3-report.md`](docs/m3-report.md)：M3 构建结果和实物验证清单
+
 
 ## 声明
 

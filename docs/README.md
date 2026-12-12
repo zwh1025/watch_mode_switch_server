@@ -10,6 +10,10 @@
 | [roadmap.md](roadmap.md) | M0-M6 里程碑与验收标准 |
 | [m1-report.md](m1-report.md) | M1 构建、测试和端到端验证记录 |
 | [m2-report.md](m2-report.md) | M2 SQLite/CLI/集成测试验证记录 |
+| [m3-report.md](m3-report.md) | M3 固件构建记录、实物验证清单 |
+| [interview-guide.md](interview-guide.md) | 简历写法、STAR、面试深挖问答 |
+| [learning-guide.md](learning-guide.md) | 按里程碑学习这个项目的路线 |
+| [progress-journal.md](progress-journal.md) | 每完成一步补充的进度日志 |
 
 外部参考：
 
