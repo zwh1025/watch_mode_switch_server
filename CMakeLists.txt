@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 project(stm32_health_watch LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -20,3 +20,6 @@ enable_testing()
 
 add_subdirectory(server)
 add_subdirectory(tools/simulator)
+
+install(TARGETS watch_server watch_sim RUNTIME DESTINATION bin)
+install(FILES server/config/server.ini DESTINATION share/stm32-health-watch)

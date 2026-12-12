@@ -17,6 +17,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <ctime>
+#include <iomanip>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -24,6 +28,8 @@
 
 namespace watch {
 namespace {
+
+constexpr std::size_t kMaxOutputBuffer = 64U * 1024U;
 
 bool set_nonblocking(int fd) {
     const int flags = fcntl(fd, F_GETFL, 0);
@@ -52,6 +58,67 @@ std::string errno_text(const char* prefix) {
     return std::string(prefix) + ": " + std::strerror(errno);
 }
 
+std::string format_time(std::int64_t timestamp) {
+    if (timestamp <= 0) {
+        return "-";
+    }
+    const std::time_t time = static_cast<std::time_t>(timestamp);
+    std::tm local{};
+    localtime_r(&time, &local);
+    char buffer[32] = {};
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &local);
+    return std::string(buffer);
+}
+
+std::string optional_int(const std::optional<int>& value) {
+    return value.has_value() ? std::to_string(*value) : "-";
+}
+
+std::string optional_steps(const std::optional<std::uint32_t>& value) {
+    return value.has_value() ? std::to_string(*value) : "-";
+}
+
+std::string format_devices(const std::vector<DeviceRow>& devices) {
+    if (devices.empty()) {
+        return "no devices";
+    }
+
+    std::ostringstream out;
+    out << std::left << std::setw(16) << "DEVICE" << std::setw(8) << "ONLINE"
+        << std::setw(21) << "LAST SEEN" << std::setw(9) << "MODE" << std::setw(6) << "BAT"
+        << std::setw(6) << "HR" << std::setw(8) << "STEPS" << '\n';
+    for (const auto& device : devices) {
+        out << std::left << std::setw(16) << device.device_id << std::setw(8)
+            << (device.online ? "yes" : "no") << std::setw(21) << format_time(device.last_seen)
+            << std::setw(9) << device.last_mode << std::setw(6) << optional_int(device.battery)
+            << std::setw(6) << optional_int(device.heart_rate) << std::setw(8)
+            << optional_steps(device.steps) << '\n';
+    }
+    return out.str();
+}
+
+std::string format_reports(const std::vector<ReportRow>& reports) {
+    if (reports.empty()) {
+        return "no reports";
+    }
+
+    std::ostringstream out;
+    out << std::left << std::setw(8) << "ID" << std::setw(21) << "SERVER TIME" << std::setw(8)
+        << "SEQ" << std::setw(6) << "BAT" << std::setw(8) << "TEMP" << std::setw(8) << "HUMI"
+        << std::setw(6) << "HR" << std::setw(8) << "STEPS" << std::setw(6) << "ACT"
+        << std::setw(6) << "RSSI" << std::setw(9) << "MODE" << '\n';
+    for (const auto& report : reports) {
+        out << std::left << std::setw(8) << report.id << std::setw(21)
+            << format_time(report.server_ts) << std::setw(8) << report.seq << std::setw(6)
+            << report.battery << std::setw(8) << std::fixed << std::setprecision(1)
+            << static_cast<double>(report.temp_x10) / 10.0 << std::setw(8)
+            << static_cast<double>(report.humi_x10) / 10.0 << std::setw(6) << report.heart_rate
+            << std::setw(8) << report.steps << std::setw(6) << report.activity << std::setw(6)
+            << report.rssi << std::setw(9) << report.mode << '\n';
+    }
+    return out.str();
+}
+
 }  // namespace
 
 EpollServer::EpollServer(ServerConfig config, Logger& logger)
@@ -62,6 +129,13 @@ EpollServer::~EpollServer() {
         stop();
     }
     for (auto& entry : sessions_) {
+        if (storage_ != nullptr && entry.second->handshaked()) {
+            try {
+                storage_->mark_online(entry.second->device_id(), false, unix_now_sec());
+            } catch (const StorageError& error) {
+                logger_.warn("failed to mark device offline: " + std::string(error.what()));
+            }
+        }
         ::close(entry.first);
     }
     sessions_.clear();
@@ -75,6 +149,13 @@ EpollServer::~EpollServer() {
 bool EpollServer::start(std::string& error) {
     if (listener_fd_ >= 0) {
         error = "server already started";
+        return false;
+    }
+
+    try {
+        storage_ = std::make_unique<Storage>(config_.db_path);
+    } catch (const std::exception& exception) {
+        error = "storage initialization failed: " + std::string(exception.what());
         return false;
     }
 
@@ -167,9 +248,15 @@ bool EpollServer::start(std::string& error) {
     if (!add_fd(wakeup_fd_, EPOLLIN)) {
         return fail(errno_text("epoll_ctl(eventfd)"));
     }
+    if (!add_fd(cli_queue_.fd(), EPOLLIN)) {
+        return fail(errno_text("epoll_ctl(cli eventfd)"));
+    }
 
+    started_unix_sec_ = unix_now_sec();
     running_.store(true);
     logger_.info("listening on " + config_.bind_address + ":" + std::to_string(port_));
+    logger_.info("storage ready: " + config_.db_path +
+                 " schema_version=" + std::to_string(storage_->schema_version()));
     return true;
 }
 
@@ -209,6 +296,10 @@ void EpollServer::run() {
                 handle_wakeup();
                 continue;
             }
+            if (fd == cli_queue_.fd()) {
+                handle_cli();
+                continue;
+            }
 
             auto it = sessions_.find(fd);
             if (it == sessions_.end()) {
@@ -233,6 +324,10 @@ void EpollServer::run() {
                 handle_write(*it->second);
             }
         }
+    }
+
+    while (auto request = cli_queue_.pop()) {
+        complete_cli(*request, false, "server is shutting down");
     }
 
     running_.store(false);
@@ -281,7 +376,8 @@ void EpollServer::handle_accept() {
 
         char ip[INET_ADDRSTRLEN] = {};
         const char* result = inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
-        const std::string peer_ip = result != nullptr ? std::string(result) : std::string("unknown");
+        const std::string peer_ip =
+            result != nullptr ? std::string(result) : std::string("unknown");
         const std::uint16_t peer_port = ntohs(peer.sin_port);
 
         if (!add_fd(fd, EPOLLIN | EPOLLRDHUP)) {
@@ -292,6 +388,7 @@ void EpollServer::handle_accept() {
 
         auto session = std::make_unique<Session>(fd, peer_ip, peer_port, monotonic_now_ms(),
                                                  config_.policy);
+        ++total_connections_;
         logger_.info("new connection " + peer_ip + ":" + std::to_string(peer_port));
         sessions_.emplace(fd, std::move(session));
     }
@@ -356,6 +453,8 @@ bool EpollServer::process_line(Session& session, const std::string& line) {
 }
 
 bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
+    const std::int64_t now = unix_now_sec();
+
     if (frame.type == "HELLO") {
         const auto parsed = parse_hello(frame.raw);
         if (const auto* error = std::get_if<ParseError>(&parsed)) {
@@ -367,9 +466,29 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
                                "device id does not match existing session");
         }
 
+        try {
+            storage_->upsert_device(hello.device_id, hello.firmware, hello.boot_id,
+                                    session.peer_ip(), now);
+        } catch (const StorageError& error) {
+            logger_.error("HELLO storage failed for " + hello.device_id + ": " + error.what());
+            return reply_error(session, 0, "STORAGE_ERROR", "failed to register device");
+        }
+
         session.set_device_id(hello.device_id);
         session.set_boot_id(hello.boot_id);
         session.set_handshaked(true);
+
+        std::optional<CommandRecord> pending;
+        try {
+            pending = storage_->latest_active_command(hello.device_id);
+        } catch (const StorageError& error) {
+            logger_.error("pending command query failed for " + hello.device_id + ": " +
+                          error.what());
+        }
+
+        if (pending.has_value()) {
+            session.policy().set_manual(pending->mode, now, config_.manual_mode_ttl_sec);
+        }
         session.set_mode(session.policy().current_mode());
         session.set_interval(session.policy().interval_for(session.policy().current_mode()));
 
@@ -377,13 +496,32 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
         welcome.device_id = hello.device_id;
         welcome.mode = session.policy().current_mode();
         welcome.interval = session.policy().interval_for(welcome.mode);
-        welcome.server_time = unix_now_sec();
+        welcome.server_time = now;
         if (!send_frame(session, encode_welcome(welcome))) {
             return false;
         }
 
+        if (pending.has_value()) {
+            Command command;
+            command.id = pending->id;
+            command.mode = pending->mode;
+            command.interval = pending->interval;
+            command.reason = pending->reason;
+            if (!send_frame(session, encode_command(command))) {
+                return false;
+            }
+            try {
+                storage_->mark_command_sent(pending->id, now);
+            } catch (const StorageError& error) {
+                logger_.warn("failed to mark command sent: " + std::string(error.what()));
+            }
+            ++total_commands_;
+            logger_.info("sent pending command id=" + std::to_string(pending->id) + " to " +
+                         hello.device_id + " mode=" + to_string(pending->mode));
+        }
+
         logger_.info("HELLO " + hello.device_id + " fw=" + hello.firmware + " boot=" +
-                     hello.boot_id);
+                     hello.boot_id + " ip=" + session.peer_ip());
         return true;
     }
 
@@ -401,25 +539,67 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
                                "device id or boot id does not match session");
         }
 
-        const auto decision = session.policy().evaluate(report, unix_now_sec());
+        const auto decision = session.policy().evaluate(report, now);
         session.set_mode(decision.mode);
         session.set_interval(decision.report_interval);
         session.set_last_seq(report.seq);
+        session.set_last_report(report);
+        ++total_reports_;
+
+        bool inserted = false;
+        try {
+            inserted = storage_->insert_report(report, to_string(decision.mode), now);
+        } catch (const StorageError& error) {
+            logger_.error("RPT storage failed for " + report.device_id + " seq=" +
+                          std::to_string(report.seq) + ": " + error.what());
+            return reply_error(session, report.seq, "STORAGE_ERROR",
+                               "failed to persist report");
+        }
+
+        if (report.cmd_id > 0) {
+            try {
+                storage_->mark_command_acked(report.device_id, report.cmd_id, now);
+            } catch (const StorageError& error) {
+                logger_.warn("failed to mark command acked: " + std::string(error.what()));
+            }
+        }
 
         Ack ack;
         ack.seq = report.seq;
         ack.mode = decision.mode;
         ack.interval = decision.report_interval;
-        ack.server_time = unix_now_sec();
+        ack.server_time = now;
         if (!send_frame(session, encode_ack(ack))) {
             return false;
         }
 
-        logger_.info("RPT " + report.device_id + " seq=" + std::to_string(report.seq) +
-                     " bat=" + std::to_string(report.battery) +
-                     " hr=" + std::to_string(report.heart_rate) +
-                     " mode=" + to_string(decision.mode) +
-                     (decision.changed ? " (changed)" : ""));
+        logger_.debug("RPT " + report.device_id + " seq=" + std::to_string(report.seq) +
+                      " bat=" + std::to_string(report.battery) +
+                      " hr=" + std::to_string(report.heart_rate) +
+                      " mode=" + to_string(decision.mode) +
+                      (inserted ? "" : " duplicate") +
+                      (decision.changed ? " (changed)" : ""));
+
+        if (decision.changed) {
+            try {
+                const auto command_record =
+                    storage_->create_command(report.device_id, decision.mode,
+                                             decision.report_interval, "policy", now);
+                Command command;
+                command.id = command_record.id;
+                command.mode = command_record.mode;
+                command.interval = command_record.interval;
+                command.reason = command_record.reason;
+                if (!send_frame(session, encode_command(command))) {
+                    return false;
+                }
+                storage_->mark_command_sent(command.id, now);
+                ++total_commands_;
+            } catch (const StorageError& error) {
+                logger_.warn("failed to persist policy command: " +
+                             std::string(error.what()));
+            }
+        }
         return true;
     }
 
@@ -438,11 +618,20 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
                                "device id or boot id does not match session");
         }
 
+        try {
+            storage_->mark_online(heartbeat.device_id, true, now);
+            if (heartbeat.cmd_id > 0) {
+                storage_->mark_command_acked(heartbeat.device_id, heartbeat.cmd_id, now);
+            }
+        } catch (const StorageError& error) {
+            logger_.warn("heartbeat storage failed: " + std::string(error.what()));
+        }
+
         Ack ack;
         ack.seq = heartbeat.seq;
         ack.mode = session.mode();
         ack.interval = session.interval();
-        ack.server_time = unix_now_sec();
+        ack.server_time = now;
         return send_frame(session, encode_ack(ack));
     }
 
@@ -467,7 +656,7 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
         ack.seq = event.seq;
         ack.mode = session.mode();
         ack.interval = session.interval();
-        ack.server_time = unix_now_sec();
+        ack.server_time = now;
         return send_frame(session, encode_ack(ack));
     }
 
@@ -475,6 +664,12 @@ bool EpollServer::dispatch_frame(Session& session, const Frame& frame) {
 }
 
 bool EpollServer::send_frame(Session& session, const std::string& frame) {
+    if (session.output().size() + frame.size() > kMaxOutputBuffer) {
+        logger_.warn("closing " + session.peer_ip() + ":" +
+                     std::to_string(session.peer_port()) + " (output buffer overflow)");
+        close_session(session.fd(), "output buffer overflow");
+        return false;
+    }
     session.output().append(frame);
     return flush_output(session);
 }
@@ -492,6 +687,7 @@ bool EpollServer::reply_error(Session& session, std::uint32_t seq, const std::st
                               const std::string& message) {
     const int fd = session.fd();
     session.increment_error_count();
+    ++total_errors_;
     if (!send_error(session, seq, code, message)) {
         return false;
     }
@@ -570,10 +766,197 @@ void EpollServer::handle_wakeup() {
     (void)ignored;
 }
 
+void EpollServer::handle_cli() {
+    cli_queue_.drain();
+    while (running_.load()) {
+        auto request = cli_queue_.pop();
+        if (request == nullptr) {
+            break;
+        }
+        execute_cli(request);
+    }
+}
+
+void EpollServer::execute_cli(const std::shared_ptr<CliRequest>& request) {
+    auto finish = [&](bool success, std::string response) {
+        complete_cli(*request, success, std::move(response));
+    };
+
+    std::string audit = std::string("CLI ") + cli_command_name(request->type);
+    if (!request->device_id.empty()) {
+        audit += " device=" + request->device_id;
+    }
+    logger_.info(audit);
+
+    try {
+        switch (request->type) {
+            case CliCommandType::Help:
+                finish(true, cli_help_text());
+                return;
+
+            case CliCommandType::List:
+                finish(true, format_devices(storage_->list_devices(request->limit)));
+                return;
+
+            case CliCommandType::Show:
+                finish(true, format_reports(storage_->recent_reports(request->device_id,
+                                                                     request->limit)));
+                return;
+
+            case CliCommandType::Mode: {
+                Session* target = nullptr;
+                for (auto& entry : sessions_) {
+                    if (entry.second->handshaked() &&
+                        entry.second->device_id() == request->device_id) {
+                        target = entry.second.get();
+                        break;
+                    }
+                }
+
+                const int interval = target != nullptr
+                                         ? target->policy().interval_for(request->mode)
+                                         : PolicyEngine(config_.policy)
+                                               .interval_for(request->mode);
+                const auto record = storage_->create_command(
+                    request->device_id, request->mode, interval, "manual", unix_now_sec());
+
+                if (target == nullptr) {
+                    finish(true,
+                           "queued manual mode " + to_string(request->mode) + " for " +
+                               request->device_id + " (command id=" +
+                               std::to_string(record.id) + ", interval=" +
+                               std::to_string(interval) + "s); will be sent on reconnect");
+                    return;
+                }
+
+                target->policy().set_manual(request->mode, unix_now_sec(),
+                                            config_.manual_mode_ttl_sec);
+                target->set_mode(request->mode);
+                target->set_interval(interval);
+
+                Command command;
+                command.id = record.id;
+                command.mode = request->mode;
+                command.interval = interval;
+                command.reason = "manual";
+                if (!send_frame(*target, encode_command(command))) {
+                    finish(false, "failed to send command to " + request->device_id);
+                    return;
+                }
+                storage_->mark_command_sent(record.id, unix_now_sec());
+                ++total_commands_;
+                finish(true, "sent manual mode " + to_string(request->mode) + " to " +
+                                 request->device_id + " (command id=" +
+                                 std::to_string(record.id) + ", interval=" +
+                                 std::to_string(interval) + "s)");
+                return;
+            }
+
+            case CliCommandType::Auto: {
+                Session* target = nullptr;
+                for (auto& entry : sessions_) {
+                    if (entry.second->handshaked() &&
+                        entry.second->device_id() == request->device_id) {
+                        target = entry.second.get();
+                        break;
+                    }
+                }
+
+                storage_->cancel_active_commands(request->device_id, unix_now_sec());
+                if (target == nullptr) {
+                    finish(true, "device " + request->device_id +
+                                     " is offline; auto mode will apply on reconnect");
+                    return;
+                }
+
+                target->policy().clear_manual();
+                PolicyDecision decision;
+                if (target->last_report().has_value()) {
+                    decision = target->policy().evaluate(*target->last_report(), unix_now_sec());
+                } else {
+                    decision.mode = Mode::Normal;
+                    decision.report_interval =
+                        target->policy().interval_for(Mode::Normal);
+                    decision.heartbeat_interval =
+                        target->policy().heartbeat_interval_for(Mode::Normal);
+                    decision.changed = true;
+                }
+                target->set_mode(decision.mode);
+                target->set_interval(decision.report_interval);
+
+                const auto record = storage_->create_command(
+                    request->device_id, decision.mode, decision.report_interval, "auto",
+                    unix_now_sec());
+                Command command;
+                command.id = record.id;
+                command.mode = decision.mode;
+                command.interval = decision.report_interval;
+                command.reason = "auto";
+                if (!send_frame(*target, encode_command(command))) {
+                    finish(false, "failed to send auto command to " + request->device_id);
+                    return;
+                }
+                storage_->mark_command_sent(record.id, unix_now_sec());
+                ++total_commands_;
+                finish(true, "auto mode for " + request->device_id + " -> " +
+                                 to_string(decision.mode) + " (command id=" +
+                                 std::to_string(record.id) + ", interval=" +
+                                 std::to_string(decision.report_interval) + "s)");
+                return;
+            }
+
+            case CliCommandType::Stats: {
+                const auto database = storage_->stats();
+                const auto uptime = unix_now_sec() - started_unix_sec_;
+                std::ostringstream out;
+                out << "uptime_sec=" << uptime << " sessions=" << sessions_.size()
+                    << " total_connections=" << total_connections_
+                    << " total_reports=" << total_reports_
+                    << " total_commands=" << total_commands_
+                    << " total_errors=" << total_errors_ << "\n"
+                    << "db_devices=" << database.devices
+                    << " db_online=" << database.online_devices
+                    << " db_reports=" << database.reports
+                    << " db_commands=" << database.commands
+                    << " db_active_commands=" << database.active_commands;
+                if (database.last_report_ts.has_value()) {
+                    out << " last_report=" << format_time(*database.last_report_ts);
+                }
+                finish(true, out.str());
+                return;
+            }
+
+            case CliCommandType::Quit:
+                finish(true, "shutting down");
+                stop();
+                return;
+
+            case CliCommandType::Invalid:
+                finish(false, request->parse_error.empty() ? "invalid command"
+                                                           : request->parse_error);
+                return;
+        }
+    } catch (const StorageError& error) {
+        logger_.error("CLI storage error: " + std::string(error.what()));
+        finish(false, "storage error: " + std::string(error.what()));
+    } catch (const std::exception& error) {
+        logger_.error("CLI error: " + std::string(error.what()));
+        finish(false, "error: " + std::string(error.what()));
+    }
+}
+
 void EpollServer::close_session(int fd, const std::string& reason) {
     const auto it = sessions_.find(fd);
     if (it == sessions_.end()) {
         return;
+    }
+
+    if (storage_ != nullptr && it->second->handshaked()) {
+        try {
+            storage_->mark_online(it->second->device_id(), false, unix_now_sec());
+        } catch (const StorageError& error) {
+            logger_.warn("failed to mark device offline: " + std::string(error.what()));
+        }
     }
 
     logger_.info("closing " + it->second->peer_ip() + ":" +

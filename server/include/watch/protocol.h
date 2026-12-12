@@ -63,12 +63,14 @@ struct Report {
     int activity = 0;
     int rssi = 0;
     std::uint8_t flags = 0;
+    std::int64_t cmd_id = 0;
 };
 
 struct Heartbeat {
     std::string device_id;
     std::string boot_id;
     std::uint32_t seq = 0;
+    std::int64_t cmd_id = 0;
 };
 
 struct Event {
@@ -87,6 +89,7 @@ struct Ack {
 };
 
 struct Command {
+    std::int64_t id = 0;
     Mode mode = Mode::Normal;
     int interval = 10;
     std::string reason;

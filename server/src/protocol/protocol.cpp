@@ -128,6 +128,16 @@ bool get_uint32(const Frame& frame, std::string_view key, std::uint32_t& out,
     return true;
 }
 
+bool get_optional_int64(const Frame& frame, std::string_view key, std::int64_t min_value,
+                        std::int64_t max_value, std::int64_t& out, ParseError& error) {
+    const auto it = frame.fields.find(std::string(key));
+    if (it == frame.fields.end()) {
+        out = 0;
+        return true;
+    }
+    return get_int64(frame, key, min_value, max_value, out, error);
+}
+
 bool get_mode(const Frame& frame, std::string_view key, Mode& out, ParseError& error) {
     const auto it = frame.fields.find(std::string(key));
     if (it == frame.fields.end()) {
@@ -358,6 +368,10 @@ Result<Report> parse_report(std::string_view line) {
         return error;
     }
     report.flags = static_cast<std::uint8_t>(flags);
+    if (!get_optional_int64(frame, "cmd_id", 0, std::numeric_limits<std::int64_t>::max(),
+                            report.cmd_id, error)) {
+        return error;
+    }
     return report;
 }
 
@@ -386,6 +400,10 @@ Result<Heartbeat> parse_heartbeat(std::string_view line) {
         return ParseError{"BAD_FIELD", "invalid boot id"};
     }
     if (!get_uint32(frame, "seq", heartbeat.seq, error)) {
+        return error;
+    }
+    if (!get_optional_int64(frame, "cmd_id", 0, std::numeric_limits<std::int64_t>::max(),
+                            heartbeat.cmd_id, error)) {
         return error;
     }
     return heartbeat;
@@ -502,6 +520,10 @@ Result<Command> parse_command(std::string_view line) {
 
     Command command;
     ParseError error;
+    if (!get_optional_int64(frame, "id", 0, std::numeric_limits<std::int64_t>::max(),
+                            command.id, error)) {
+        return error;
+    }
     if (!get_mode(frame, "mode", command.mode, error)) {
         return error;
     }
@@ -564,6 +586,7 @@ std::string encode_report(const Report& report) {
     payload += "|" + field("act", std::to_string(report.activity));
     payload += "|" + field("rssi", std::to_string(report.rssi));
     payload += "|" + field("flags", std::to_string(report.flags));
+    payload += "|" + field("cmd_id", std::to_string(report.cmd_id));
     return finalize(std::move(payload));
 }
 
@@ -572,6 +595,7 @@ std::string encode_heartbeat(const Heartbeat& heartbeat) {
     payload += "|" + field("dev", sanitize(heartbeat.device_id));
     payload += "|" + field("boot", sanitize(heartbeat.boot_id));
     payload += "|" + field("seq", std::to_string(heartbeat.seq));
+    payload += "|" + field("cmd_id", std::to_string(heartbeat.cmd_id));
     return finalize(std::move(payload));
 }
 
@@ -605,6 +629,7 @@ std::string encode_ack(const Ack& ack) {
 
 std::string encode_command(const Command& command) {
     std::string payload = "CMD";
+    payload += "|" + field("id", std::to_string(command.id));
     payload += "|" + field("mode", to_string(command.mode));
     payload += "|" + field("interval", std::to_string(command.interval));
     payload += "|" + field("reason", sanitize(command.reason));

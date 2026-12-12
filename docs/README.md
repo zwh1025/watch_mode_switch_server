@@ -3,10 +3,13 @@
 | 文档 | 内容 |
 |---|---|
 | [architecture.md](architecture.md) | 总体架构、服务端事件循环、固件任务划分 |
-| [protocol.md](protocol.md) | V1 文本协议、CRC16、字段范围、错误码 |
+| [protocol.md](protocol.md) | V1 文本协议、CRC16、字段范围、错误码、命令回执 |
 | [hardware.md](hardware.md) | STM32F103ZET6 引脚表、外设说明、bring-up 顺序 |
+| [database.md](database.md) | SQLite schema、迁移、去重、命令状态 |
+| [cli.md](cli.md) | CLI 命令、离线命令队列、管道用法 |
 | [roadmap.md](roadmap.md) | M0-M6 里程碑与验收标准 |
-| [m1-report.md](m1-report.md) | M1 构建、测试、1000 条上报和异常帧验证记录 |
+| [m1-report.md](m1-report.md) | M1 构建、测试和端到端验证记录 |
+| [m2-report.md](m2-report.md) | M2 SQLite/CLI/集成测试验证记录 |
 
 外部参考：
 

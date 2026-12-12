@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "watch/policy.h"
 #include "watch/protocol.h"
@@ -48,6 +50,9 @@ public:
     PolicyEngine& policy() { return policy_; }
     const PolicyEngine& policy() const { return policy_; }
 
+    void set_last_report(const Report& report) { last_report_ = report; }
+    const std::optional<Report>& last_report() const { return last_report_; }
+
     int error_count() const { return error_count_; }
     void increment_error_count() { ++error_count_; }
 
@@ -72,6 +77,7 @@ private:
     Mode mode_ = Mode::Normal;
     int interval_ = 10;
     PolicyEngine policy_;
+    std::optional<Report> last_report_;
     int error_count_ = 0;
     std::uint64_t bytes_in_ = 0;
     std::uint64_t bytes_out_ = 0;

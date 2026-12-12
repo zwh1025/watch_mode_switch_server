@@ -62,7 +62,7 @@ HELLO|v=1|dev=watch001|fw=1.0.0|boot=AB12CD34|crc=1A2B
 周期数据上报。
 
 ```text
-RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=512|hr=76|steps=1234|act=42|rssi=-58|flags=2|crc=3C7D
+RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=512|hr=76|steps=1234|act=42|rssi=-58|flags=2|cmd_id=7|crc=3C7D
 ```
 
 | 字段 | 类型 | 范围 | 说明 |
@@ -80,6 +80,7 @@ RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=5
 | `act` | int | 0-100 | 活动量 |
 | `rssi` | int | -120-0 | WiFi 信号强度 |
 | `flags` | int | 0-255 | 位标志 |
+| `cmd_id` | int64 | 0-9223372036854775807 | 最近一次已应用命令 ID，0 表示无 |
 
 `flags` 定义：
 
@@ -94,7 +95,7 @@ RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=5
 心跳帧。低功耗模式下可以只发心跳、不发完整数据。
 
 ```text
-HBT|dev=watch001|boot=AB12CD34|seq=1025|crc=5E1F
+HBT|dev=watch001|boot=AB12CD34|seq=1025|cmd_id=7|crc=5E1F
 ```
 
 | 字段 | 类型 | 说明 |
@@ -102,6 +103,7 @@ HBT|dev=watch001|boot=AB12CD34|seq=1025|crc=5E1F
 | `dev` | string | 设备 ID |
 | `boot` | string | 启动 ID |
 | `seq` | uint32 | 序号 |
+| `cmd_id` | int64 | 最近一次已应用命令 ID，0 表示无 |
 
 ### 3.4 EVT
 
@@ -156,11 +158,12 @@ ACK|seq=1024|mode=NORMAL|interval=10|sts=1760000001|crc=4D1A
 服务端主动下发模式。
 
 ```text
-CMD|mode=CARE|interval=60|reason=battery_low|crc=8A11
+CMD|id=7|mode=CARE|interval=60|reason=battery_low|crc=8A11
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
+| `id` | int64 | 命令 ID，服务端生成，设备在后续 RPT/HBT 中回传 |
 | `mode` | enum | 目标模式 |
 | `interval` | int | 目标上报间隔，秒 |
 | `reason` | string | 原因，1-64 字符 |
@@ -194,6 +197,7 @@ ERR|seq=1024|code=BAD_FIELD|msg=battery|crc=6C20
 | `UNKNOWN_TYPE` | 未知识别类型 |
 | `NOT_HANDSHAKED` | 未发送 HELLO |
 | `DEVICE_MISMATCH` | 设备 ID / boot ID 不匹配 |
+| `STORAGE_ERROR` | 服务端持久化失败，设备应重试或缓存 |
 | `TOO_MANY_ERRORS` | 单连接错误过多 |
 
 ## 5. 模式
@@ -221,7 +225,27 @@ ERR|seq=1024|code=BAD_FIELD|msg=battery|crc=6C20
  | <--------- ACK ------------ |
 ```
 
-## 7. 可靠性
+## 7. 命令回执
+
+命令生命周期：
+
+```text
+服务端创建命令 → pending
+        ↓ 上线/重连
+服务端发送 CMD → sent
+        ↓ 设备应用命令
+设备在后续 RPT/HBT 中回传 cmd_id
+        ↓
+服务端标记 → acked
+```
+
+- 命令带 `id`，设备不需要解析 `reason` 的语义。
+- 设备收到 `CMD` 后先应用，再把 `id` 写入下一次 `RPT` 或 `HBT` 的 `cmd_id`。
+- 服务端收到 `cmd_id` 后把对应命令标记为 `acked`。
+- 设备离线时，服务端将命令保留在 SQLite 中；重连后的 `HELLO` 阶段自动补发。
+- 若设备一直不回报 `cmd_id`，命令保持 `sent`，下次重连会再次下发。
+
+## 8. 可靠性
 
 - 设备收到 ACK 才认为发送成功。
 - 未收到 ACK 的数据留在环形缓存。

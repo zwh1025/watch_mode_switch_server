@@ -11,7 +11,11 @@ SERVER_OUT="$BUILD_DIR/server-demo.out"
 
 bash "$ROOT/scripts/build_server.sh"
 
-"$BUILD_DIR/server/watch_server" --port "$PORT" --log "$LOG_FILE" >"$SERVER_OUT" 2>&1 &
+"$BUILD_DIR/server/watch_server" \
+    --config "$ROOT/server/config/server.ini" \
+    --port "$PORT" \
+    --log "$LOG_FILE" \
+    --db "$BUILD_DIR/demo.db" >"$SERVER_OUT" 2>&1 &
 SERVER_PID=$!
 cleanup() {
     kill -INT "$SERVER_PID" 2>/dev/null || true

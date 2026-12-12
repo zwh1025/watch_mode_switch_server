@@ -284,6 +284,9 @@ bool handshake(int fd, LineReader& reader, const Options& options, const std::st
 }  // namespace
 
 int main(int argc, char** argv) {
+    std::ios::sync_with_stdio(false);
+    std::cout << std::unitbuf;
+
     Options options;
     try {
         options = parse_args(argc, argv);
@@ -324,6 +327,7 @@ int main(int argc, char** argv) {
     int acked = 0;
     int failed = 0;
     watch::Mode last_mode = watch::Mode::Normal;
+    std::int64_t last_cmd_id = 0;
 
     for (int i = 0; options.count == 0 || i < options.count; ++i) {
         ++seq;
@@ -347,6 +351,7 @@ int main(int argc, char** argv) {
         report.activity = scenario.activity;
         report.rssi = scenario.rssi;
         report.flags = 0x02;  // simulated heart rate
+        report.cmd_id = last_cmd_id;
 
         if (!send_all(fd, watch::encode_report(report))) {
             std::cerr << "send failed at seq=" << seq << "\n";
@@ -367,7 +372,8 @@ int main(int argc, char** argv) {
             if (const auto* parse_error = std::get_if<watch::ParseError>(&ack)) {
                 const auto command = watch::parse_command(line);
                 if (const auto* cmd = std::get_if<watch::Command>(&command)) {
-                    std::cout << "CMD mode=" << watch::to_string(cmd->mode)
+                    last_cmd_id = cmd->id;
+                    std::cout << "CMD id=" << cmd->id << " mode=" << watch::to_string(cmd->mode)
                               << " interval=" << cmd->interval << "s reason=" << cmd->reason
                               << "\n";
                     continue;

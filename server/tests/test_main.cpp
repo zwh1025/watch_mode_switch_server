@@ -1,12 +1,21 @@
+#include <unistd.h>
+
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
+#include "watch/cli.h"
+#include "watch/config.h"
 #include "watch/crc16.h"
 #include "watch/policy.h"
 #include "watch/protocol.h"
+#include "watch/storage.h"
 
 namespace {
 
@@ -17,6 +26,32 @@ void check(bool condition, const std::string& message) {
         std::cerr << "FAIL: " << message << "\n";
         ++g_failures;
     }
+}
+
+template <typename Function>
+void check_throws(Function&& function, const std::string& message) {
+    bool threw = false;
+    try {
+        function();
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    check(threw, message);
+}
+
+std::filesystem::path unique_temp_path(const std::string& suffix) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return std::filesystem::temp_directory_path() /
+           ("watch_test_" + std::to_string(::getpid()) + "_" + std::to_string(stamp) + suffix);
+}
+
+std::vector<char*> make_argv(std::vector<std::string>& arguments) {
+    std::vector<char*> result;
+    result.reserve(arguments.size());
+    for (auto& argument : arguments) {
+        result.push_back(argument.data());
+    }
+    return result;
 }
 
 template <typename T>
@@ -69,6 +104,7 @@ void test_report_roundtrip() {
     input.activity = 42;
     input.rssi = -58;
     input.flags = 0x02;
+    input.cmd_id = 42;
 
     const std::string line = watch::encode_report(input);
     const auto parsed = watch::parse_report(line);
@@ -84,6 +120,7 @@ void test_report_roundtrip() {
         check(value->activity == input.activity, "RPT activity");
         check(value->rssi == input.rssi, "RPT rssi");
         check(value->flags == input.flags, "RPT flags");
+        check(value->cmd_id == input.cmd_id, "RPT command id");
     }
 }
 
@@ -108,12 +145,24 @@ void test_control_roundtrip() {
     check(ack_value != nullptr && ack_value->mode == watch::Mode::Boost, "ACK roundtrip");
 
     watch::Command command;
+    command.id = 7;
     command.mode = watch::Mode::Normal;
     command.interval = 10;
     command.reason = "manual";
     const auto command_parsed = watch::parse_command(watch::encode_command(command));
     const auto* command_value = ok(command_parsed);
-    check(command_value != nullptr && command_value->reason == "manual", "CMD roundtrip");
+    check(command_value != nullptr && command_value->id == 7 && command_value->reason == "manual",
+          "CMD roundtrip");
+
+    watch::Heartbeat heartbeat;
+    heartbeat.device_id = "watch001";
+    heartbeat.boot_id = "AB12CD34";
+    heartbeat.seq = 9;
+    heartbeat.cmd_id = 7;
+    const auto heartbeat_parsed =
+        watch::parse_heartbeat(watch::encode_heartbeat(heartbeat));
+    const auto* heartbeat_value = ok(heartbeat_parsed);
+    check(heartbeat_value != nullptr && heartbeat_value->cmd_id == 7, "HBT roundtrip");
 }
 
 void test_bad_frames() {
@@ -238,6 +287,16 @@ void test_policy() {
     report.rssi = -65;
     decision = engine.evaluate(report, 107);
     check(decision.mode == watch::Mode::Normal, "signal recovery exits BOOST");
+
+    report.battery = 90;
+    report.activity = 20;
+    report.rssi = -55;
+    engine.set_manual(watch::Mode::Care, 200, 0);
+    decision = engine.evaluate(report, 1000);
+    check(decision.mode == watch::Mode::Care, "manual mode without expiry");
+    engine.clear_manual();
+    decision = engine.evaluate(report, 1001);
+    check(decision.mode == watch::Mode::Normal, "auto policy after manual clear");
 }
 
 void test_mode_string() {
@@ -246,6 +305,223 @@ void test_mode_string() {
     check(watch::to_string(watch::Mode::Boost) == "BOOST", "mode string boost");
     check(watch::mode_from_string("CARE") == watch::Mode::Care, "mode parse care");
     check(!watch::mode_from_string("UNKNOWN").has_value(), "mode parse rejects unknown");
+}
+
+void test_config() {
+    const auto config_path = unique_temp_path(".ini");
+    {
+        std::ofstream file(config_path);
+        file << "[server]\n"
+             << "bind=127.0.0.1\n"
+             << "port=0\n"
+             << "max_sessions=12\n"
+             << "heartbeat_timeout_sec=45\n"
+             << "manual_mode_ttl_sec=120\n"
+             << "\n[logging]\n"
+             << "level=debug\n"
+             << "path=/tmp/watch-test.log\n"
+             << "\n[storage]\n"
+             << "db_path=/tmp/watch-test.db\n"
+             << "\n[policy]\n"
+             << "battery_low_enter=15\n"
+             << "battery_low_exit=20\n"
+             << "activity_high_enter=75\n"
+             << "activity_high_exit=65\n"
+             << "rssi_weak_enter=-85\n"
+             << "rssi_weak_exit=-75\n"
+             << "min_dwell_sec=5\n"
+             << "\n[intervals]\n"
+             << "normal_report=12\n"
+             << "care_report=60\n"
+             << "boost_report=4\n"
+             << "normal_heartbeat=30\n"
+             << "care_heartbeat=30\n"
+             << "boost_heartbeat=10\n";
+    }
+
+    const watch::ServerConfig config = watch::load_config_file(config_path.string());
+    check(config.bind_address == "127.0.0.1", "config bind");
+    check(config.port == 0, "config port");
+    check(config.max_sessions == 12, "config max sessions");
+    check(config.heartbeat_timeout_sec == 45, "config heartbeat");
+    check(config.manual_mode_ttl_sec == 120, "config manual ttl");
+    check(config.log_level == watch::LogLevel::Debug, "config log level");
+    check(config.db_path == "/tmp/watch-test.db", "config db path");
+    check(config.policy.battery_low_enter == 15, "config battery enter");
+    check(config.policy.battery_low_exit == 20, "config battery exit");
+    check(config.policy.normal_report_interval == 12, "config normal interval");
+    check(config.policy.boost_report_interval == 4, "config boost interval");
+
+    const auto unknown_key_path = unique_temp_path(".ini");
+    {
+        std::ofstream file(unknown_key_path);
+        file << "[server]\nunknown=1\n";
+    }
+    check_throws([&] { watch::load_config_file(unknown_key_path.string()); },
+                 "unknown config key rejected");
+
+    const auto bad_threshold_path = unique_temp_path(".ini");
+    {
+        std::ofstream file(bad_threshold_path);
+        file << "[policy]\nbattery_low_enter=30\nbattery_low_exit=20\n";
+    }
+    check_throws([&] { watch::load_config_file(bad_threshold_path.string()); },
+                 "cross-field threshold rejected");
+
+    const auto duplicate_key_path = unique_temp_path(".ini");
+    {
+        std::ofstream file(duplicate_key_path);
+        file << "[server]\nport=1\nport=2\n";
+    }
+    check_throws([&] { watch::load_config_file(duplicate_key_path.string()); },
+                 "duplicate config key rejected");
+
+    std::vector<std::string> arguments{"watch_server", "--port", "0", "--max-sessions", "12",
+                                       "--log-level", "debug", "--db", "/tmp/watch-cli.db",
+                                       "--check-config"};
+    auto argv = make_argv(arguments);
+    const watch::ServerConfig cli_config =
+        watch::parse_command_line(static_cast<int>(argv.size()), argv.data());
+    check(cli_config.port == 0, "CLI port override");
+    check(cli_config.max_sessions == 12, "CLI max sessions");
+    check(cli_config.log_level == watch::LogLevel::Debug, "CLI log level");
+    check(cli_config.db_path == "/tmp/watch-cli.db", "CLI db path");
+    check(cli_config.check_config, "CLI check config flag");
+
+    std::filesystem::remove(config_path);
+    std::filesystem::remove(unknown_key_path);
+    std::filesystem::remove(bad_threshold_path);
+    std::filesystem::remove(duplicate_key_path);
+}
+
+void test_cli_parse() {
+    auto request = watch::parse_cli_line("list 10");
+    check(request->type == watch::CliCommandType::List && request->limit == 10, "CLI list");
+
+    request = watch::parse_cli_line("show watch001 5");
+    check(request->type == watch::CliCommandType::Show && request->device_id == "watch001" &&
+              request->limit == 5,
+          "CLI show");
+
+    request = watch::parse_cli_line("mode watch001 CARE");
+    check(request->type == watch::CliCommandType::Mode &&
+              request->device_id == "watch001" && request->mode == watch::Mode::Care,
+          "CLI mode");
+
+    request = watch::parse_cli_line("mode watch001 care");
+    check(request->type == watch::CliCommandType::Mode &&
+              request->mode == watch::Mode::Care,
+          "CLI mode case-insensitive");
+
+    request = watch::parse_cli_line("auto watch001");
+    check(request->type == watch::CliCommandType::Auto, "CLI auto");
+
+    request = watch::parse_cli_line("stats");
+    check(request->type == watch::CliCommandType::Stats, "CLI stats");
+
+    request = watch::parse_cli_line("quit");
+    check(request->type == watch::CliCommandType::Quit, "CLI quit");
+
+    request = watch::parse_cli_line("mode watch001 INVALID");
+    check(request->type == watch::CliCommandType::Invalid, "CLI invalid mode");
+
+    request = watch::parse_cli_line("show");
+    check(request->type == watch::CliCommandType::Invalid, "CLI missing show device");
+
+    request = watch::parse_cli_line("list 0");
+    check(request->type == watch::CliCommandType::Invalid, "CLI invalid limit");
+}
+
+void test_storage() {
+    const auto db_path = unique_temp_path(".db");
+    {
+        watch::Storage storage(db_path.string());
+        check(storage.schema_version() == 1, "storage schema version");
+
+        storage.upsert_device("watch001", "1.0.0", "AB12CD34", "127.0.0.1", 1000);
+
+        watch::Report report;
+        report.device_id = "watch001";
+        report.boot_id = "AB12CD34";
+        report.seq = 1;
+        report.timestamp = 1001;
+        report.battery = 87;
+        report.temp_x10 = 264;
+        report.humi_x10 = 512;
+        report.heart_rate = 76;
+        report.steps = 1234;
+        report.activity = 42;
+        report.rssi = -58;
+        report.flags = 0x02;
+        report.cmd_id = 7;
+
+        check(storage.insert_report(report, "NORMAL", 1002), "storage insert report");
+        check(!storage.insert_report(report, "NORMAL", 1003), "storage deduplicates report");
+
+        const auto devices = storage.list_devices(10);
+        check(devices.size() == 1, "storage device count");
+        if (!devices.empty()) {
+            check(devices[0].device_id == "watch001", "storage device id");
+            check(devices[0].online, "storage device online");
+            check(devices[0].battery == 87, "storage latest battery");
+            check(devices[0].steps == 1234, "storage latest steps");
+        }
+
+        const auto reports = storage.recent_reports("watch001", 10);
+        check(reports.size() == 1, "storage report count");
+        if (!reports.empty()) {
+            check(reports[0].temp_x10 == 264, "storage report temperature");
+            check(reports[0].mode == "NORMAL", "storage report mode");
+        }
+
+        const auto command =
+            storage.create_command("watch001", watch::Mode::Care, 60, "manual", 1004);
+        check(command.id > 0, "storage create command");
+
+        auto pending = storage.latest_active_command("watch001");
+        check(pending.has_value() && pending->mode == watch::Mode::Care,
+              "storage pending command");
+
+        storage.mark_command_sent(command.id, 1005);
+        storage.mark_command_acked("watch001", command.id, 1006);
+        check(!storage.latest_active_command("watch001").has_value(),
+              "storage command acknowledged");
+
+        const auto second =
+            storage.create_command("watch001", watch::Mode::Boost, 5, "manual", 1007);
+        const auto active = storage.latest_active_command("watch001");
+        check(active.has_value() && active->id == second.id && active->mode == watch::Mode::Boost,
+              "storage latest command supersedes previous");
+        storage.cancel_active_commands("watch001", 1008);
+        check(!storage.latest_active_command("watch001").has_value(),
+              "storage cancel active commands");
+
+        const auto stats = storage.stats();
+        check(stats.devices == 1, "storage stats devices");
+        check(stats.reports == 1, "storage stats reports");
+        check(stats.commands == 2, "storage stats commands");
+        check(stats.active_commands == 0, "storage stats active commands");
+
+        storage.mark_online("watch001", false, 1007);
+        const auto offline = storage.list_devices(10);
+        check(!offline.empty() && !offline[0].online, "storage offline state");
+    }
+
+    {
+        watch::Storage reopened(db_path.string());
+        check(reopened.schema_version() == 1, "storage schema persists");
+        const auto devices = reopened.list_devices(10);
+        check(devices.size() == 1, "storage device persists after reopen");
+        const auto reports = reopened.recent_reports("watch001", 10);
+        check(reports.size() == 1, "storage report persists after reopen");
+        check(!reopened.latest_active_command("watch001").has_value(),
+              "storage acked command persists");
+    }
+
+    std::error_code error;
+    std::filesystem::remove(db_path, error);
+    std::filesystem::remove(db_path.string() + "-wal", error);
+    std::filesystem::remove(db_path.string() + "-shm", error);
 }
 
 }  // namespace
@@ -259,6 +535,9 @@ int main() {
     test_line_buffer();
     test_policy();
     test_mode_string();
+    test_config();
+    test_cli_parse();
+    test_storage();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " test(s) failed\n";

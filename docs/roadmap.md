@@ -38,22 +38,24 @@
 
 ## M2 SQLite、策略、CLI、集成测试
 
-状态：待开始
+状态：✅ 完成
 
-- SQLite 建表/迁移/插入/查询
+- SQLite WAL、schema 版本、事务迁移
+- `devices` / `reports` / `commands` 三表
 - `(dev, boot, seq)` 去重
-- 策略滞后/驻留时间
+- 严格 INI 配置与交叉校验
 - CLI：`list` / `show` / `mode` / `auto` / `stats` / `quit`
-- 配置文件 `server.ini`
-- 集成测试、ASan/UBSan
-- GitHub Actions
+- 命令 ID 与 `cmd_id` 回执
+- 离线命令队列、重连补发
+- 单元测试 + 真实进程级 CLI/SQLite 集成测试
+- ASan/UBSan、GitHub Actions
 
 验收：
 
 - 1000 条数据全部入库
-- CLI 切换模式，模拟器收到 CMD
-- 断线重连
-- SIGTERM 优雅退出
+- CLI 在线/离线命令都能下发并确认
+- 断线重连后补发未确认命令
+- 非法配置/非法帧不会崩溃
 - `ctest` 全绿
 
 ## M3 固件基础

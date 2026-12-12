@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -13,6 +14,12 @@ enum class LogLevel {
     Warn = 2,
     Error = 3,
 };
+
+const char* log_level_to_string(LogLevel level);
+std::optional<LogLevel> log_level_from_string(std::string_view text);
+
+// Shared console mutex so CLI output and logger output do not interleave.
+std::mutex& console_mutex();
 
 class Logger {
 public:
@@ -32,8 +39,6 @@ public:
     void log(LogLevel level, std::string_view message);
 
 private:
-    static const char* level_name(LogLevel level);
-
     std::mutex mutex_;
     std::ofstream file_;
     LogLevel level_;

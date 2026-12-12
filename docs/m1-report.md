@@ -1,5 +1,7 @@
 # M1 验证记录
 
+> 历史记录。M1 的“SQLite/CLI/配置”限制已经在 M2 补齐，见 [m2-report.md](m2-report.md)。
+
 日期：2026-12-12
 
 环境：WSL Ubuntu，GCC 15.2.0，CMake 4.2.3

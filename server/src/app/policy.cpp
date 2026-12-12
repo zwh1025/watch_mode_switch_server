@@ -1,5 +1,6 @@
 #include "watch/policy.h"
 
+#include <limits>
 #include <utility>
 
 namespace watch {
@@ -63,12 +64,16 @@ PolicyDecision PolicyEngine::evaluate(const Report& report, std::int64_t now_sec
 void PolicyEngine::set_manual(Mode mode, std::int64_t now_sec, int duration_sec) {
     has_manual_ = true;
     manual_mode_ = mode;
-    manual_until_sec_ = now_sec + (duration_sec > 0 ? duration_sec : 0);
+    manual_until_sec_ =
+        duration_sec > 0 ? now_sec + duration_sec : std::numeric_limits<std::int64_t>::max();
+    current_ = mode;
+    last_change_sec_ = now_sec;
 }
 
 void PolicyEngine::clear_manual() {
     has_manual_ = false;
     manual_until_sec_ = 0;
+    last_change_sec_ = 0;
 }
 
 int PolicyEngine::interval_for(Mode mode) const {

@@ -1,8 +1,8 @@
 # STM32 Health Watch
 
-基于 **STM32F103ZET6 + FreeRTOS** 的健康监测手表终端，以及 **Linux C++ epoll/TCP** 设备云服务端。
+基于 **STM32F103ZET6 + FreeRTOS** 的健康监测手表终端，以及 **Linux C++ epoll/TCP + SQLite** 设备云服务端。
 
-> 当前进度：**M0 仓库整理 + M1 服务端核心/模拟器**。
+> 当前进度：**M0 仓库整理 + M1 服务端核心 + M2 持久化/CLI/集成测试**。
 >
 > 固件部分将在 M3 开始接入真实硬件。
 
@@ -19,53 +19,81 @@ ESP8266 → TCP → Linux C++ 服务端
         ↓
 协议解析 → CRC 校验 → SQLite → 策略引擎
         ↓
-   ACK / 模式下发 → 设备调整行为
+   ACK / CMD → 设备调整行为
 ```
 
 V1 重点：
 
 - 服务端：非阻塞 epoll、设备会话、心跳、重连、CRC16 文本协议、SQLite、策略引擎、CLI
 - 终端：FreeRTOS 多任务、DHT11、MPU6050、ADC 模拟心率、TFT 表盘、ESP8266 TCP
-- 工程化：设备模拟器、单元/集成测试、CMake、GitHub Actions、完整文档
+- 工程化：严格配置校验、SQLite 迁移、命令 ID/ACK、设备模拟器、单元/集成测试、CI、完整文档
 
-## 当前已实现（M1）
+## 当前已实现（M2）
 
-- C++17 + CMake 工程
+- C++17 + CMake 工程，`-Wall -Wextra -Wpedantic -Werror`
 - 文本行协议编解码 + CRC16-CCITT
 - 半包/粘包处理
-- HELLO / WELCOME / RPT / ACK / HBT / EVT / ERR
-- epoll 非阻塞 TCP 服务端
-- 多设备会话、心跳超时、优雅退出
-- 可配置策略引擎（NORMAL / CARE / BOOST）
-- 设备模拟器，可发送 1000 条上报
-- 协议/策略/缓冲单元测试
+- `HELLO / WELCOME / RPT / ACK / HBT / EVT / CMD / ERR`
+- `epoll` 非阻塞 TCP 服务端
+- 多设备会话、每设备独立策略、心跳超时、优雅退出
+- 严格 INI 配置：未知段/键、重复键、越界值、交叉阈值全部拒绝
+- SQLite WAL 持久化：设备、上报、命令三表，唯一索引去重
+- 命令 ID 与 `cmd_id` 回执：命令状态 `pending → sent → acked`
+- 离线命令队列：设备重连后自动下发未确认命令
+- CLI：`list` / `show` / `mode` / `auto` / `stats` / `quit`
+- 设备模拟器，可发送 1000 条上报、断线重连、多设备
+- 单元测试 + 真实进程级 CLI/SQLite 集成测试
+- GitHub Actions：普通构建 + ASan/UBSan
 
 ## 快速开始
 
-环境：Ubuntu / WSL Ubuntu，CMake ≥ 3.16，GCC ≥ 9。
+环境：Ubuntu / WSL Ubuntu，CMake ≥ 3.21，GCC ≥ 9，SQLite3 开发库。
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y libsqlite3-dev
+
 # 1. 构建并运行测试
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 
 # 2. 启动服务端
-./build/server/watch_server --port 8888
+./build/server/watch_server --config server/config/server.ini
 
 # 3. 另一个终端启动模拟器
 ./build/tools/simulator/watch_sim --host 127.0.0.1 --port 8888 --count 1000 --interval-ms 10
 ```
 
-或者直接运行演示脚本：
+也可以直接运行演示脚本（会自动构建）：
 
 ```bash
 bash scripts/run_demo.sh
 ```
 
-服务端日志默认写入 `server.log`。
+服务端默认使用：
 
-### M1 验证脚本
+- 配置：`server/config/server.ini`
+- 数据库：`./data/watch.db`
+- 日志：`./logs/server.log`
+
+### CLI
+
+服务端启动后，在 stdin 输入：
+
+```text
+help
+list
+show watch001 20
+mode watch001 CARE
+auto watch001
+stats
+quit
+```
+
+在线设备立即收到 `CMD`；离线设备会写入命令队列，重连后补发。命令通过设备回传的 `cmd_id` 标记为 `acked`。
+
+### 验证脚本
 
 ```bash
 # 1000 条上报
@@ -74,18 +102,21 @@ bash scripts/run_demo.sh
 # 低电量 / 高活动 / 弱信号 / 断线重连
 bash scripts/test_scenarios.sh
 
-# 两台设备独立模式，验证每设备策略隔离
+# 两台设备独立模式
 bash scripts/test_multi_device.sh
 
-# 非法帧 / 错误 CRC / 正常握手与上报
+# 非法帧 / 错误 CRC / 握手与上报
 bash scripts/test_smoke.sh
+
+# 单元测试 + CLI/SQLite 集成测试
+ctest --test-dir build --output-on-failure
 ```
 
 ## 目录结构
 
 ```text
 .
-├─ docs/                     # 架构、协议、硬件、路线图
+├─ docs/                     # 架构、协议、硬件、数据库、CLI、路线图
 ├─ firmware/                 # M3 开始填充
 ├─ server/
 │  ├─ include/watch/
@@ -104,9 +135,11 @@ bash scripts/test_smoke.sh
 ```text
 HELLO|v=1|dev=watch001|fw=1.0.0|boot=AB12CD34|crc=1A2B
 
-RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=512|hr=76|steps=1234|act=42|rssi=-58|flags=2|crc=3C7D
+RPT|v=1|dev=watch001|boot=AB12CD34|seq=1024|ts=1760000000|bat=87|temp=264|humi=512|hr=76|steps=1234|act=42|rssi=-58|flags=2|cmd_id=7|crc=3C7D
 
 ACK|seq=1024|mode=NORMAL|interval=10|sts=1760000001|crc=4D1A
+
+CMD|id=7|mode=CARE|interval=60|reason=manual|crc=8A11
 ```
 
 详细字段、校验规则和错误码见 [`docs/protocol.md`](docs/protocol.md)。
@@ -128,7 +161,7 @@ ACK|seq=1024|mode=NORMAL|interval=10|sts=1760000001|crc=4D1A
 |---|---|---|
 | M0 | 仓库整理、文档、工程骨架 | ✅ |
 | M1 | 服务端核心、协议、模拟器 | ✅ |
-| M2 | SQLite、策略、CLI、集成测试 | 待开始 |
+| M2 | SQLite、策略、CLI、集成测试 | ✅ |
 | M3 | FreeRTOS + 外设 bring-up | 待开始 |
 | M4 | DHT11 / MPU6050 / 表盘 | 待开始 |
 | M5 | ESP8266 + 端到端 | 待开始 |

@@ -48,16 +48,20 @@ server/
 │  ├─ protocol.h      帧结构、编解码、解析
 │  ├─ policy.h        模式决策
 │  ├─ session.h       单连接状态
-│  ├─ config.h        配置
+│  ├─ storage.h       SQLite 持久化接口
+│  ├─ cli.h           CLI 命令队列与 shell
+│  ├─ config.h        严格 INI 配置
 │  ├─ logger.h        日志
 │  └─ epoll_server.h  事件循环
 ├─ src/
 │  ├─ protocol/       CRC16 + 协议实现
 │  ├─ app/            策略引擎
 │  ├─ net/            epoll + session
+│  ├─ storage/        SQLite、事务、迁移
+│  ├─ cli.cpp         CLI 解析与命令行线程
 │  ├─ infra/          配置 + 日志
 │  └─ main.cpp
-└─ tests/             单元测试
+└─ tests/             单元测试 + 进程级集成测试
 ```
 
 ### 2.1 事件循环
@@ -67,8 +71,10 @@ server/
 - 每个连接独立输入/输出缓冲
 - `timerfd` 每秒检查心跳超时
 - `signalfd` 处理 SIGINT/SIGTERM
-- `eventfd` 用于停止/唤醒
+- `eventfd` 用于停止/唤醒；另一个 `eventfd` 用于 CLI 命令队列
+- CLI 线程只负责读 stdin、解析命令、等待响应；所有数据库访问都在事件循环线程完成
 - `MSG_NOSIGNAL` 避免 SIGPIPE
+- 单连接输出缓冲上限 64KB，超过上限主动断开，防止慢客户端拖垮服务
 
 ### 2.2 协议处理
 
@@ -93,6 +99,7 @@ handshaked
 device_id / boot_id
 last_seq
 mode / interval
+last_report
 error_count
 ```
 
@@ -102,7 +109,41 @@ error_count
 - 单连接连续错误超过 10 次：关闭连接
 - 超过心跳超时：标记离线并关闭
 - 发送失败：关闭连接
-- 内存上限：单帧 512 字节，单连接缓冲 4KB，最大连接数可配置
+- 单帧 512 字节；单连接输入缓冲超限丢弃；输出缓冲超 64KB 主动断开
+- SQLite 写入失败：返回 `ERR code=STORAGE_ERROR`，设备应重试/缓存
+
+### 2.5 SQLite 存储
+
+- WAL 模式，`synchronous=NORMAL`，`busy_timeout=5000`
+- `PRAGMA user_version` 管理 schema 版本
+- 迁移在 `BEGIN IMMEDIATE` 事务中执行，失败回滚
+- 三张表：`devices`、`reports`、`commands`
+- `(device_id, boot_id, seq)` 唯一索引，`INSERT OR IGNORE` 去重
+- 全部使用预编译语句和绑定参数，不拼接 SQL
+- 单线程事件循环独占数据库连接，CLI 不直接访问数据库
+
+### 2.6 CLI 命令通道
+
+```text
+stdin
+  → CliShell 线程解析
+  → CliQueue（mutex + eventfd）
+  → epoll 主循环 handle_cli
+  → 执行命令（SQLite / Session）
+  → complete_cli（condition_variable）
+  → CLI 线程输出
+```
+
+命令：
+
+- `list [limit]`
+- `show <device_id> [limit]`
+- `mode <device_id> <NORMAL|CARE|BOOST>`
+- `auto <device_id>`
+- `stats`
+- `quit`
+
+`mode`/`auto` 会创建带 ID 的命令记录；在线设备立即下发，离线设备排队到下一次 `HELLO`。
 
 ## 3. 固件模块（M3 起）
 
@@ -110,7 +151,7 @@ error_count
 firmware/
 ├─ Core/          启动、时钟、中断
 ├─ App/           配置、数据模型、协议、状态
-├─ BSP/           LED/KAY/UART/I2C/ADC/RTC/LCD/DHT11/MPU6050/ESP8266
+├─ BSP/           LED/KEY/UART/I2C/ADC/RTC/LCD/DHT11/MPU6050/ESP8266
 ├─ Tasks/         Sensor/Key/Net/Display/Led/Watchdog
 ├─ Middlewares/   FreeRTOS
 ├─ Libraries/     StdPeriph

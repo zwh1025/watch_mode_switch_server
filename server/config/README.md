@@ -1,9 +1,18 @@
 # Server configuration
 
-M1 uses command-line flags:
+The server reads a strict INI file. Unknown sections, unknown keys, duplicate
+keys, and invalid values are rejected at startup.
 
 ```bash
-./watch_server --port 8888 --bind 0.0.0.0 --log server.log --heartbeat-timeout 90
+./build/server/watch_server --config server/config/server.ini
 ```
 
-M2 will add `server.ini` parsing for policy thresholds, intervals, database path, etc.
+Validate without starting the network:
+
+```bash
+./build/server/watch_server --config server/config/server.ini --check-config
+```
+
+Command-line options override file values. See `--help` for the full list.
+
+Local overrides can use `server/config/server.local.ini`; it is ignored by git.
