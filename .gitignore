@@ -1,0 +1,48 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+out/
+
+# C/C++ objects and libraries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.exe
+
+# Server runtime data
+server.log
+logs/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Local configuration / secrets
+server/config/server.local.ini
+firmware/App/app_config.h
+firmware/App/wifi_config.h
+
+# Keil / MDK
+firmware/MDK-ARM/Objects/
+firmware/MDK-ARM/Listings/
+firmware/MDK-ARM/DebugConfig/
+*.uvguix.*
+*.uvopt.bak
+*.uvproj.bak
+*.hex
+*.bin
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Misc
+*.log
+*.tmp
+*.swp
